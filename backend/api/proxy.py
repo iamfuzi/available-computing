@@ -184,38 +184,101 @@ def _slot_limit(category: str) -> int:
     return max(1, PROXY_MODEL_CONCURRENCY_LIMIT)
 
 
+# Channel-wide in-flight cap (Setting ``provider_concurrency:<channel_id>``,
+# cached like the RPM override). The per-model slots above bound one model's
+# fan-out, but providers whose limiter is account-scoped need the SUM across
+# all of the channel's models: ZhiPu throttles per-account concurrency (each
+# model has an independent concurrent-request cap) and additionally runs an
+# undocumented burst guard that temp-blocks the whole key after roughly a
+# dozen requests inside two minutes (2026-10-22 实测: ~7 req/min sustained
+# → 1000 身份验证失败 for ~2 min; 20s spacing → clean).
+_provider_concurrency_cache: dict[str, tuple[float, int | None]] = {}
+_channel_sem_limits: dict[str, int] = {}
+
+
+def _channel_concurrency_limit(session: Session, channel_id: str) -> int | None:
+    """In-flight cap across every model of a channel; None = no channel cap."""
+    now = time.monotonic()
+    cached = _provider_concurrency_cache.get(channel_id)
+    if cached and cached[0] > now:
+        return cached[1]
+    from models import Setting
+
+    row = session.get(Setting, f"provider_concurrency:{channel_id}")
+    try:
+        limit = int(row.value) if row and row.value not in (None, "") else None
+    except (TypeError, ValueError):
+        limit = None
+    if limit is not None and limit <= 0:
+        limit = None
+    _provider_concurrency_cache[channel_id] = (now + _PROVIDER_RPM_CACHE_TTL_SECONDS, limit)
+    return limit
+
+
+def _channel_slot_key(channel: Channel) -> str:
+    return f"channel:{channel.id}"
+
+
+async def _acquire_sem(sem: asyncio.Semaphore) -> bool:
+    if PROXY_SLOT_QUEUE_TIMEOUT_SECONDS <= 0:
+        if getattr(sem, "_value", 0) <= 0:
+            return False
+        await sem.acquire()
+        return True
+    try:
+        await asyncio.wait_for(
+            sem.acquire(), timeout=PROXY_SLOT_QUEUE_TIMEOUT_SECONDS
+        )
+        return True
+    except asyncio.TimeoutError:
+        return False
+
+
 async def _try_acquire_model_slot(
-    channel: Channel, model: Model, category: str = "chat"
-) -> tuple[str, bool]:
-    """Acquire a per-(category, channel, model) concurrency slot.
+    channel: Channel, model: Model, category: str = "chat", session: Session | None = None
+) -> tuple[tuple[asyncio.Semaphore, asyncio.Semaphore | None] | None, bool]:
+    """Acquire a per-(category, channel, model) concurrency slot, plus the
+    channel-wide slot when ``provider_concurrency:<channel_id>`` is set.
 
     Requests queue for up to PROXY_SLOT_QUEUE_TIMEOUT_SECONDS instead of
     failing fast: embedding bursts from a single caller used to mass-503
     against a limit of 2, even though every request would have succeeded
     a fraction of a second later. Fail-fast is kept for a zero timeout.
+
+    Returns ((model_sem, channel_sem_or_None), True) on success — the caller
+    must hand the tuple back to _release_model_slot, which releases exactly
+    the objects acquired (safe against limit swaps mid-flight).
     """
     key = _model_slot_key(channel, model, category)
     sem = _model_semaphores.setdefault(key, asyncio.Semaphore(_slot_limit(category)))
-    if PROXY_SLOT_QUEUE_TIMEOUT_SECONDS <= 0:
-        if getattr(sem, "_value", 0) <= 0:
-            return key, False
-        await sem.acquire()
-        return key, True
-    try:
-        await asyncio.wait_for(
-            sem.acquire(), timeout=PROXY_SLOT_QUEUE_TIMEOUT_SECONDS
-        )
-        return key, True
-    except asyncio.TimeoutError:
-        return key, False
+    if not await _acquire_sem(sem):
+        return None, False
+
+    channel_sem: asyncio.Semaphore | None = None
+    if session is not None:
+        limit = _channel_concurrency_limit(session, channel.id)
+        if limit:
+            channel_key = _channel_slot_key(channel)
+            if _channel_sem_limits.get(channel_key) != limit:
+                # Setting changed: swap in a fresh semaphore. In-flight holders
+                # release the orphaned object they actually acquired, so the
+                # new counter briefly under-counts until they drain —
+                # acceptable for a rarely changed admin knob.
+                _model_semaphores[channel_key] = asyncio.Semaphore(limit)
+                _channel_sem_limits[channel_key] = limit
+            channel_sem = _model_semaphores[channel_key]
+            if not await _acquire_sem(channel_sem):
+                sem.release()
+                return None, False
+    return (sem, channel_sem), True
 
 
-def _release_model_slot(slot_key: str | None):
-    if not slot_key:
+def _release_model_slot(slot_sems) -> None:
+    if not slot_sems:
         return
-    sem = _model_semaphores.get(slot_key)
-    if sem:
-        sem.release()
+    for sem in slot_sems:
+        if sem:
+            sem.release()
 
 
 class ChatMessage(BaseModel):
@@ -1233,7 +1296,7 @@ async def chat_completions(
                 request_id, qualified, exc.retry_after,
             )
             continue
-        slot_key, acquired = await _try_acquire_model_slot(channel, model)
+        slot_key, acquired = await _try_acquire_model_slot(channel, model, session=session)
         if not acquired:
             busy_models.append(model.model_id)
             logger.debug("skip request_id=%s model=%s reason=busy", request_id, qualified)
@@ -1784,7 +1847,7 @@ async def _passthrough_with_failover(
             budget_retry_after = max(budget_retry_after, exc.retry_after)
             continue
         slot_key, acquired = await _try_acquire_model_slot(
-            channel, model, category=category
+            channel, model, category=category, session=session
         )
         if not acquired:
             busy_models.append(model.model_id)

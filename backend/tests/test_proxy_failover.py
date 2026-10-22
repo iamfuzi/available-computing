@@ -172,6 +172,59 @@ class TestSlotQueueing:
         proxy._release_model_slot(key)
         proxy._model_semaphores.clear()
 
+    @pytest.mark.asyncio
+    async def test_channel_concurrency_caps_across_models(self, db_session, monkeypatch):
+        """provider_concurrency:<channel_id> caps the SUM across a channel's
+        models — the per-model slots alone can't express account-scoped
+        limiter models like ZhiPu's (并发按账户×模型计，另有账户级突发封禁)."""
+        import api.proxy as proxy
+        from models import Setting
+
+        monkeypatch.setattr(proxy, "PROXY_SLOT_QUEUE_TIMEOUT_SECONDS", 0.0)
+        proxy._model_semaphores.clear()
+        proxy._provider_concurrency_cache.clear()
+
+        channel = Channel(id="cc-ch", provider_type="zhipu", name="cc", api_key_enc="x", enabled=True)
+        model_a = Model(id="cc-a", channel_id="cc-ch", model_id="cc-a", category="text")
+        model_b = Model(id="cc-b", channel_id="cc-ch", model_id="cc-b", category="text")
+        db_session.add(Setting(key="provider_concurrency:cc-ch", value="1"))
+        db_session.commit()
+
+        slots_a, ok_a = await proxy._try_acquire_model_slot(channel, model_a, session=db_session)
+        assert ok_a
+        # Different model, same channel: per-model slots are free, but the
+        # channel-wide cap of 1 is exhausted.
+        _, ok_b = await proxy._try_acquire_model_slot(channel, model_b, session=db_session)
+        assert not ok_b
+
+        proxy._release_model_slot(slots_a)
+        slots_b, ok_b = await proxy._try_acquire_model_slot(channel, model_b, session=db_session)
+        assert ok_b, "释放后应可重新获取"
+        proxy._release_model_slot(slots_b)
+        proxy._model_semaphores.clear()
+        proxy._provider_concurrency_cache.clear()
+
+    @pytest.mark.asyncio
+    async def test_no_channel_cap_without_setting(self, db_session, monkeypatch):
+        """无 Setting 时不同模型各自独立获取，不受渠道级上限约束。"""
+        import api.proxy as proxy
+
+        monkeypatch.setattr(proxy, "PROXY_SLOT_QUEUE_TIMEOUT_SECONDS", 0.0)
+        proxy._model_semaphores.clear()
+        proxy._provider_concurrency_cache.clear()
+
+        channel = Channel(id="nc-ch", provider_type="openrouter", name="nc", api_key_enc="x", enabled=True)
+        model_a = Model(id="nc-a", channel_id="nc-ch", model_id="nc-a", category="text")
+        model_b = Model(id="nc-b", channel_id="nc-ch", model_id="nc-b", category="text")
+
+        slots_a, ok_a = await proxy._try_acquire_model_slot(channel, model_a, session=db_session)
+        slots_b, ok_b = await proxy._try_acquire_model_slot(channel, model_b, session=db_session)
+        assert ok_a and ok_b
+        proxy._release_model_slot(slots_a)
+        proxy._release_model_slot(slots_b)
+        proxy._model_semaphores.clear()
+        proxy._provider_concurrency_cache.clear()
+
 
 # ── P1：embeddings / rerank 同类别候选降级 ────────────────────────────────
 

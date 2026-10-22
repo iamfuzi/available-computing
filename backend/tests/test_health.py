@@ -589,6 +589,23 @@ class TestProbeDailyBudget:
         db_session.commit()
         assert _probe_daily_budget_override(db_session, sample_channel.id) == 6
 
+    def test_probe_interval_setting(self, db_session, sample_channel):
+        """probe_interval_sec:<channel_id> 渠道级探测间隔，未设/非法回退全局默认。"""
+        from models import Setting
+        from services.health import _probe_interval_sec, PROBE_INTERVAL_BETWEEN_MODELS_SEC
+        assert _probe_interval_sec(db_session, sample_channel.id) == PROBE_INTERVAL_BETWEEN_MODELS_SEC
+        db_session.add(Setting(key=f"probe_interval_sec:{sample_channel.id}", value="15"))
+        db_session.commit()
+        assert _probe_interval_sec(db_session, sample_channel.id) == 15.0
+
+    @pytest.mark.parametrize("value", ["0", "-3", "abc"])
+    def test_probe_interval_ignores_non_positive_or_malformed(self, db_session, sample_channel, value):
+        from models import Setting
+        from services.health import _probe_interval_sec, PROBE_INTERVAL_BETWEEN_MODELS_SEC
+        db_session.add(Setting(key=f"probe_interval_sec:{sample_channel.id}", value=value))
+        db_session.commit()
+        assert _probe_interval_sec(db_session, sample_channel.id) == PROBE_INTERVAL_BETWEEN_MODELS_SEC
+
     @pytest.mark.parametrize("value", ["0", "-3", "abc"])
     def test_override_ignores_non_positive_or_malformed(self, db_session, sample_channel, value):
         from models import Setting

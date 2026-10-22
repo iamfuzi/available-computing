@@ -469,6 +469,27 @@ def _channel_heartbeat_budget(models: list[Model]) -> int:
     return min(ratio_budget, reserve_cap)
 
 
+def _probe_interval_sec(session: Session, channel_id: str) -> float:
+    """Per-channel probe pacing. Setting ``probe_interval_sec:<channel_id>``
+    overrides the global PROBE_INTERVAL_BETWEEN_MODELS_SEC.
+
+    Needed for providers with an account-scoped burst guard: ZhiPu
+    temp-blocks the whole key after roughly a dozen requests inside two
+    minutes (2026-10-22 实测), so its sweeps must space out far wider than
+    the 2s default — a tight recheck burst would mass-fail its own probes
+    and keep healthy models down.
+    """
+    row = session.get(Setting, f"probe_interval_sec:{channel_id}")
+    if row:
+        try:
+            value = float(row.value)
+            if value > 0:
+                return value
+        except (TypeError, ValueError):
+            pass
+    return PROBE_INTERVAL_BETWEEN_MODELS_SEC
+
+
 def _probe_daily_budget_override(session: Session, channel_id: str) -> int | None:
     """Hard per-day cap on ALL non-passive probes for one channel.
 
@@ -532,6 +553,7 @@ async def probe_all_stale_models(get_key_fn=None):
             by_channel_models.setdefault(m.channel_id, []).append(m)
 
         by_channel: dict[str, list[tuple[Model, str]]] = {}
+        probe_intervals: dict[str, float] = {}
         for channel_id, all_models in by_channel_models.items():
             budget = _channel_heartbeat_budget(all_models)
             override = _probe_daily_budget_override(session, channel_id)
@@ -551,8 +573,9 @@ async def probe_all_stale_models(get_key_fn=None):
             ch = channels[channel_id]
             key = _decrypt(ch.api_key_enc, get_admin_password(), salt)
             by_channel[channel_id] = [(m, key) for m in candidates[:remaining]]
+            probe_intervals[channel_id] = _probe_interval_sec(session, channel_id)
 
-    async def probe_channel_sequential(items: list[tuple[Model, str]]):
+    async def probe_channel_sequential(items: list[tuple[Model, str]], interval: float):
         """Probe one channel's models sequentially with a delay between each.
 
         The delay spaces requests so a single provider doesn't see a burst
@@ -564,18 +587,20 @@ async def probe_all_stale_models(get_key_fn=None):
             except Exception:
                 logger.exception("Active probe failed for model %s", m.model_id)
             if index < len(items) - 1:
-                await asyncio.sleep(PROBE_INTERVAL_BETWEEN_MODELS_SEC)
+                await asyncio.sleep(interval)
 
     # Run channels concurrently, but keep a global ceiling so adding many
     # credentials cannot turn the heartbeat sweep into a traffic spike.
     channel_semaphore = asyncio.Semaphore(PROBE_GLOBAL_CONCURRENCY)
 
-    async def bounded_channel(items: list[tuple[Model, str]]):
+    async def bounded_channel(channel_id: str, items: list[tuple[Model, str]]):
         async with channel_semaphore:
-            await probe_channel_sequential(items)
+            await probe_channel_sequential(items, probe_intervals.get(
+                channel_id, PROBE_INTERVAL_BETWEEN_MODELS_SEC
+            ))
 
     await asyncio.gather(
-        *[bounded_channel(items) for items in by_channel.values()],
+        *[bounded_channel(cid, items) for cid, items in by_channel.items()],
         return_exceptions=True,
     )
 
@@ -620,6 +645,7 @@ async def probe_channel_models(
         from config import get_admin_password
         salt = _get_salt(session)
         key = _decrypt(channel.api_key_enc, get_admin_password(), salt)
+        interval = _probe_interval_sec(session, channel_id)
 
     # A single channel must never receive a baseline/manual burst. Different
     # channels may still be discovered concurrently by discover_all_channels.
@@ -631,7 +657,7 @@ async def probe_channel_models(
             force=verification_method != "active_heartbeat",
         )
         if index < len(models) - 1:
-            await asyncio.sleep(PROBE_INTERVAL_BETWEEN_MODELS_SEC)
+            await asyncio.sleep(interval)
 
 
 async def reprobe_down_models() -> int:
@@ -680,7 +706,9 @@ async def reprobe_down_models() -> int:
         # a day and used to re-probe every down model each run, which alone
         # could consume a small global quota (OpenRouter free tier) before
         # real traffic saw any of it.
+        probe_intervals: dict[str, float] = {}
         for channel_id in list(by_channel):
+            probe_intervals[channel_id] = _probe_interval_sec(session, channel_id)
             override = _probe_daily_budget_override(session, channel_id)
             if override is None:
                 continue
@@ -703,18 +731,19 @@ async def reprobe_down_models() -> int:
 
     channel_semaphore = asyncio.Semaphore(PROBE_GLOBAL_CONCURRENCY)
 
-    async def _probe_channel(items: list[tuple[Model, str]]):
+    async def _probe_channel(channel_id: str, items: list[tuple[Model, str]]):
         async with channel_semaphore:
+            interval = probe_intervals.get(channel_id, PROBE_INTERVAL_BETWEEN_MODELS_SEC)
             for index, (m, key) in enumerate(items):
                 try:
                     await active_probe(m, key, "active_recheck")
                 except Exception:
                     logger.exception("Down-model recheck failed for %s", m.model_id)
                 if index < len(items) - 1:
-                    await asyncio.sleep(PROBE_INTERVAL_BETWEEN_MODELS_SEC)
+                    await asyncio.sleep(interval)
 
     await asyncio.gather(
-        *[_probe_channel(items) for items in by_channel.values()],
+        *[_probe_channel(cid, items) for cid, items in by_channel.items()],
         return_exceptions=True,
     )
     return total
