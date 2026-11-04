@@ -39,6 +39,17 @@ model_deny_patterns:
   - thinkingmachines
   - poolside
   - liquid/lfm
+  # 2026-11-04: 智谱 flash 思考型文本线退出 hotspot 路由。根因：本 profile
+  # deadline_ms=45000 / max_attempts=3 → 每次上游尝试仅 15s，而这批模型
+  # 真实补全（带思考）需 15-30s——被动调用全部在 15s 处被客户端切断
+  # （network_error, http_status=null, 15033-15127ms），连续 3 次被动降级
+  # down，6h 重探复活（探测禁思考 2.4s 成功）→ 接流量再被杀，循环一周+
+  # （healthrecord 日计数证实；10-22"上游质量坍塌"定性为误诊）。
+  # glm-4v-flash（4-13s，15s 内完成）不受本组 pattern 影响，显式调用照常。
+  # 若后续 deadline 提至 90s（待 hotspot 侧确认延迟预期），可移除本组。
+  - glm-4-flash
+  - glm-4.5-flash
+  - glm-4.7-flash
 
 # Fallback budget within a single request. max_attempts caps total upstream
 # tries; max_attempts_per_provider forces the fallback chain to spread across

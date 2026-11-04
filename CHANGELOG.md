@@ -4,6 +4,14 @@
 
 ## [未发布]
 
+### 2026-11-04 智谱 flash 文本线"全 down"根因修复（hotspot-profile 排除慢思考模型）
+
+**根因（healthrecord 实证，修正 10-22"上游质量坍塌"误诊）**：`hotspot-classifier` profile `deadline_ms=45000 / max_attempts=3` → 代理层 per-try 超时恰为 15s（proxy.py 按墙钟均分）；glm-4/4.5/4.7-flash 思考型真实补全需 15-30s（探测禁思考 2.4s 能过、真实流量过不了）→ 被动调用全部在 15033-15127ms 处被客户端切断（network_error、http_status=null）→ 连续 3 次被动降级 down → 6h 重探复活 → 接流量再被杀，循环一周+。视觉线（4.6v/4.7）另叠加真 429 循环（账户 RPM=5 被 hotspot 夜间视觉突发打满 + event_recheck 放大），属按设计 shed、维持现状
+
+**修复（方案 d，用户确认）**：profile `model_deny_patterns` 增加 `glm-4-flash` / `glm-4.5-flash` / `glm-4.7-flash`——hotspot 45s 延迟预期不动，flash 文本线不再被 15s 杀手误杀（对无 deadline 的调用方仍可用）。`glm-4v-flash`（4-13s，15s 内完成）与 4.6v/4.1v-thinking 不受 pattern 影响，显式视觉调用照常。方案 a（deadline 45s→90s）待 hotspot 侧确认尾延迟预期后再上，届时可移除本组排除
+
+**验证**：pattern 匹配单测语义核对（4v/4.6v/4.1v 不误伤）；全套 463 测试通过；生产部署后运行时验证
+
 ### 2026-10-22 账户型限流供应商适配（智谱实测限流模型落地）
 
 **背景调研（官方文档 + 零余额账户实测）**：智谱限流是**按账户×模型的并发数**（非 RPM/TPM，1302=账户并发超限、1305=平台过载）；另有一层未公开的账户级突发风控——约 2 分钟内累计 ~10+ 次调用（~7 req/min 持续）即触发全 Key 临时封禁（1000 身份验证失败，~2 分钟自愈），间隔 20 秒（3/min）安全。既有 `provider_rpm:智谱=30` 是 09-30 把 1305 误当账户限制定的，远高于真实突发阈值；探测路径完全不受 provider_rpm 约束（重探间隔 2s，本身就是可触发封禁的突发——flash 线反复救不回的帮凶）
