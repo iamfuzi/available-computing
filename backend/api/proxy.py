@@ -39,6 +39,7 @@ from services.router import (
     effective_routing_policy as _effective_routing_policy,
     is_profile_authorized as _is_profile_authorized,
     load_profile as _load_profile,
+    matching_models as _matching_models,
     model_route_eligible as _model_route_eligible,
     request_candidate_models as _request_candidate_models,
     resolve_auto_category_model as _resolve_auto_category_model,
@@ -1751,6 +1752,27 @@ async def _proxy_passthrough(
     )
 
 
+def _known_category_model_exists(
+    model_id: str,
+    category: str,
+    session: Session,
+    policy,
+) -> bool:
+    """Whether ``model_id`` matches a known active model of ``category``
+    under ``policy``, regardless of its transient health/cooldown state."""
+    stmt = (
+        select(Model)
+        .where(Model.is_active == True)
+        .where(Model.category == category)
+    )
+    if policy is None or policy.free_only:
+        stmt = stmt.where(Model.is_free == True)
+    rows = session.exec(stmt).all()
+    if policy:
+        rows = _apply_routing_policy(rows, policy, session)
+    return bool(_matching_models(model_id, rows, session))
+
+
 def _resolve_category_bindings(
     model_id: str,
     category: str,
@@ -1778,11 +1800,12 @@ def _resolve_category_bindings(
         _add(_resolve_auto_category_model(category, session, policy))
     else:
         _add(_resolve_category_model(model_id, category, session, policy))
-        if not bindings:
+        if not bindings and not _known_category_model_exists(model_id, category, session, policy):
             # A concrete id with no match in this category is a caller bug
             # (e.g. a chat model on /v1/embeddings) — surface 404 rather than
-            # silently serving a different model. Fallbacks only kick in
-            # after the requested model itself resolved but failed upstream.
+            # silently serving a different model. When the model IS known in
+            # this category and merely down/cooling down, fall through to
+            # same-category fallbacks below instead of returning a false 404.
             return []
 
     for model in sorted(
@@ -1827,6 +1850,16 @@ async def _passthrough_with_failover(
     )
     if not bindings:
         record_usage(key_id, category, "rejected_local")
+        if not (allow_auto and model_id.startswith("auto:")) and _known_category_model_exists(
+            model_id, category, session, policy
+        ):
+            return _make_ac_error(
+                503,
+                f"Requested {category} model '{model_id}' and all fallbacks are temporarily unavailable",
+                "service_unavailable",
+                "all_candidates_unavailable",
+                route=route,
+            )
         return _make_ac_error(
             404,
             f"No available {category} model matching '{model_id}'",

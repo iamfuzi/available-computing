@@ -60,6 +60,12 @@ _ADMISSION_OVERRIDES = {
     "cohere": ("trial_credit", False, "社区证据明确标为 Trial API key"),
     "huggingface": ("credit_metered", False, "免费能力按月度 credits 计量"),
     "vercel-ai-gateway": ("credit_metered", False, "免费能力按月度 credits 计量"),
+    "axforge": ("card_required", True, "需信用卡验证（card check），且免费额度固定为每 30 天 3M tokens"),
+    "cl-d": ("quota_limited", False, "免费层固定上限为每日 50 次请求 / 200K tokens"),
+    "gonka-broker": ("quota_limited", False, "免费层固定上限为每月约 1M tokens（且需手机号验证）"),
+    "inpherio": ("quota_limited", False, "免费层固定上限为每日 25 次调用（且仅含 0.8B–4B 小模型）"),
+    "runcrate": ("quota_limited", False, "免费层按周固定配额重置（仅限满 30 天 GitHub 账号，Google 登录需绑卡）"),
+    "vaaya": ("quota_limited", False, "免费层固定上限为每日 200K tokens（及 1M embedding tokens，需满 90 天 GitHub 账号）"),
 }
 
 _ADMISSION_APPROVALS = {
@@ -81,6 +87,12 @@ _OFFICIAL_REVIEW_SOURCES = {
     "opencode-zen": ["https://opencode.ai/docs/zen/"],
     "ovhcloud-ai-endpoints": ["https://www.ovhcloud.com/en/public-cloud/ai-endpoints/catalog/"],
     "sambanova": ["https://cloud.sambanova.ai/plans"],
+    "axforge": ["https://axforge.ai", "https://api.axforge.ai/v1"],
+    "cl-d": ["https://clod.io", "https://api.clod.io/v1"],
+    "gonka-broker": ["https://gonkabroker.com", "https://proxy.gonkabroker.com/v1"],
+    "inpherio": ["https://inpherio.co.uk", "https://inpherio.co.uk/v1"],
+    "runcrate": ["https://runcrate.ai", "https://api.runcrate.ai/v1"],
+    "vaaya": ["https://vaaya.ai", "https://vaaya.ai/api/llm/v1"],
 }
 
 

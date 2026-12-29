@@ -4,19 +4,24 @@
 
 ## [未发布]
 
-### 2026-12-29 探活 4xx 误判修复、`hotspot-classifier` 清理与 `mpkb-translator` 接入 profile
+## [v0.3.0] - 2026-12-29
 
-**P0 根治（`scaledown/toolcall:free` 霸占路由首位）**
+### 2026-12-29 稳定性加固、告警降噪、`mpkb-translator` 接入与候选池裁定
+
+**P0/P1 根治**
 - 6 个适配器（`openrouter`、`declarative`、`groq`、`zhipu`、`agnes`、`siliconflow`）的 `health_check` 显式将非 401/402/403/404/429 的 HTTP 4xx 判为 `down / bad_request`，不再落入 `5xx` 兜底被标成 `slow / server_error`
 - `services/health.py` 的 `active_probe`：`_PROBE_HTTP_STATUS` 补 `"bad_request": 400`；禁止失败探测把 `unknown`/`down` 模型提升进 `slow` 池或用快速失败耗时覆盖 `last_response_ms`；探测成功时清零 `consecutive_errors`
+- `api/proxy.py`：已知非 chat 能力模型（如 `BAAI/bge-m3`）短时 `down`/冷却时不再直接返回误导性的 `404 model_not_found`，改为自动兜底到同类别可用模型；若全部不可用则返回可重试 `503 all_candidates_unavailable`
 
 **P1 路由配置**
 - `profiles/hotspot-classifier.yaml`：`model_deny_patterns` 增加 `scaledown`（标准 chat 稳报 400）与 `spark-x2.5-4b`（讯飞在 15s per-try 超时下复现 15.08s 切断→连续降级 down→6h 复活死循环）
 - 新增 `profiles/mpkb-translator.yaml`：面向 `mpkb` 个人知识库阅读器（单并发低频批处理），限定 `groq`/`siliconflow`/`zhipu`/`agnes` 4 渠道，排除 `glm-z1` 与高空正文率 `gpt-oss-20b`（近 7 天 7.2% `empty_content`），`max_attempts=3` / `max_attempts_per_provider=1` / `deadline_ms=180000`（单次上游 60s）
 
-**P2 测试、候选源与文档**
+**P2/P3 告警降噪、候选池裁定与测试文档**
+- `services/event_recheck.py`：`policy_change` 告警收紧为仅在 `is_free is None`（如 402 → `billing_suspect` 需人工确认）时创建；429 复检仅静默更新 `free_type="quota"`，消除误报噪音
 - 移除已 404 下架的候选源 `free_llm_api_resources`（`cheahjs/free-llm-api-resources`），`refresh_candidate_pool` 新增 `_retire_removed_sources()` 自动清理退场源状态并关闭告警
-- 修复 3 个因 FastAPI `HTTPBearer` 缺省状态码差异导致的 401/403 断言，新增 4xx 探活、状态机防护、`consecutive_errors` 清零、候选源退场与 profile 单测
+- 裁定 6 个待审候选厂商（`axforge` 需绑卡、`cl-d`/`gonka-broker`/`inpherio`/`runcrate`/`vaaya` 均含固定日/周/月配额上限），写入 `_ADMISSION_OVERRIDES` 归入 `excluded`
+- 修复 3 个因 FastAPI `HTTPBearer` 缺省状态码差异导致的 401/403 断言，新增 4xx 探活、状态机防护、`consecutive_errors` 清零、候选源退场、准入裁定、`bge-m3` 兜底/503、`policy_change` 降噪与 profile 单测
 - `docs/05-deployment.md` §9.3 补充 mini 主机 cron 实际 `AC_BACKUP_DIR=/mnt/f/fred-claw-backup/ac` 及 `claw_backup.py` 滚动保留 3 份的说明
 
 ### 2026-11-04 智谱 flash 文本线"全 down"根因修复（hotspot-profile 排除慢思考模型）

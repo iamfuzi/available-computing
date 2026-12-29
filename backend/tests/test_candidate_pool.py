@@ -294,3 +294,27 @@ def test_retire_removed_sources_clears_state_and_resolves_alert(test_engine, mon
         ).first()
         assert alert is not None
         assert alert.resolved_at is not None
+
+
+def test_reviewed_quota_and_card_candidates_are_excluded():
+    expected = {
+        "axforge": ("card_required", True),
+        "cl-d": ("quota_limited", False),
+        "gonka-broker": ("quota_limited", False),
+        "inpherio": ("quota_limited", False),
+        "runcrate": ("quota_limited", False),
+        "vaaya": ("quota_limited", False),
+    }
+    for provider_id, (exp_type, exp_card) in expected.items():
+        candidate = ParsedCandidate(
+            provider_id=provider_id,
+            name=provider_id,
+            homepage_url=f"https://{provider_id}.example",
+            source_id="awesome_free_llm_apis",
+            raw_section="Permanent free tier, no credit card.",
+        )
+        access_type, requires_card, status, reason = _admission_policy(candidate)
+        assert status == "excluded", provider_id
+        assert access_type == exp_type, provider_id
+        assert requires_card is exp_card, provider_id
+        assert reason, provider_id

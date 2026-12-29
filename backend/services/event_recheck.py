@@ -140,7 +140,11 @@ def _apply_confirmed_change(model_id: str, trigger_reason: str, check_run_id: st
             session.add(model)
         # 401/403 are credential signals. active_probe has already updated the
         # Channel to key_invalid; do not rewrite the model's free classification.
-        if (model.free_type, model.is_free) != (old_free_type, old_is_free):
+        # policy_change alerts only track models awaiting manual billing review
+        # (is_free is None, e.g. upstream_402 -> billing_suspect). Confirmed 429
+        # rate limits still record free_type="quota" while keeping is_free=True,
+        # requiring no manual confirmation.
+        if (model.free_type, model.is_free) != (old_free_type, old_is_free) and model.is_free is None:
             from services.notifications import upsert_notification
             # One open alert per model (not per check run): a still-failing
             # model updates its existing alert instead of stacking new ones.

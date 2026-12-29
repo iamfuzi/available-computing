@@ -281,6 +281,55 @@ class TestEmbeddingsFailover:
         assert resp.status_code == 200
         assert seen_models == ["bge-m3", "bge-large"]
 
+    @pytest.mark.asyncio
+    async def test_embeddings_known_down_model_falls_back_to_healthy_peer(
+        self, app_client, auth_headers, db_session, sample_channel, fixed_salt, monkeypatch
+    ):
+        from sqlmodel import select
+
+        ch2 = _add_channel(db_session, fixed_salt, "ch-emb-down-a", "siliconflow")
+        _add_model(db_session, sample_channel, "bge-m3", category="embedding", ms=100)
+        _add_model(db_session, ch2, "bge-large", category="embedding", ms=800)
+        primary = db_session.exec(select(Model).where(Model.model_id == "bge-m3")).one()
+        primary.health_status = "down"
+        db_session.add(primary)
+        db_session.commit()
+
+        _install_upstream(
+            monkeypatch,
+            lambda payload: _mk_response(200, {"data": [{"embedding": [0.3], "index": 0}]}),
+        )
+
+        resp = await app_client.post(
+            "/v1/embeddings",
+            json={"model": "bge-m3", "input": ["文本"]},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 200
+        assert resp.headers.get("X-AC-Selected-Model") == "bge-large"
+
+    @pytest.mark.asyncio
+    async def test_embeddings_known_down_model_returns_503_when_all_down(
+        self, app_client, auth_headers, db_session, sample_channel
+    ):
+        from sqlmodel import select
+
+        _add_model(db_session, sample_channel, "bge-m3", category="embedding", ms=100)
+        primary = db_session.exec(select(Model).where(Model.model_id == "bge-m3")).one()
+        primary.health_status = "down"
+        db_session.add(primary)
+        db_session.commit()
+
+        resp = await app_client.post(
+            "/v1/embeddings",
+            json={"model": "bge-m3", "input": ["文本"]},
+            headers=auth_headers,
+        )
+        assert resp.status_code == 503
+        err = resp.json()["error"]
+        assert err["code"] == "all_candidates_unavailable"
+        assert err["retryable"] is True
+
 
 # ── P2：per-key 用量 ──────────────────────────────────────────────────────
 

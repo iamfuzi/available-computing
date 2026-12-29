@@ -513,6 +513,11 @@ class TestEventRecheck:
         assert sample_model.free_type == "quota"
         assert sample_model.free_source == "event_recheck"
         assert sample_model.id not in _pending_rechecks
+        from models import Notification
+        alerts = db_session.exec(
+            select(Notification).where(Notification.category == "policy_change")
+        ).all()
+        assert alerts == []
 
     def test_three_402_rechecks_remove_model_pending_review(self, db_session, sample_model):
         from services.event_recheck import _apply_confirmed_change
@@ -535,6 +540,12 @@ class TestEventRecheck:
         assert sample_model.is_free is None
         assert sample_model.free_type == "billing_suspect"
         assert sample_model.free_source == "event_recheck"
+        from models import Notification
+        alert = db_session.exec(
+            select(Notification).where(Notification.dedupe_key == f"policy_change:{sample_model.id}")
+        ).first()
+        assert alert is not None
+        assert alert.resolved_at is None
 
 
 class TestAuthFailedKeyConfirmation:
