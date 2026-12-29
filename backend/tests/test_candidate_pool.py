@@ -259,3 +259,38 @@ async def test_reprobe_down_models_probes_down_free_models(db_session, sample_ch
     count = await h.reprobe_down_models()
     assert count == 2
     assert sorted(probed) == ["down-free", "unknown-free"]
+
+
+def test_retire_removed_sources_clears_state_and_resolves_alert(test_engine, monkeypatch):
+    from models import Notification
+    from services.notifications import upsert_notification
+
+    monkeypatch.setattr(candidate_pool, "engine", test_engine)
+    with Session(test_engine) as session:
+        session.add(CandidateSourceState(
+            source_id="removed_source",
+            url="https://example.com/removed.md",
+            consecutive_failures=10,
+            last_error="404 Not Found",
+            needs_attention=True,
+        ))
+        upsert_notification(
+            session,
+            dedupe_key="candidate_source:removed_source",
+            category="candidate_source",
+            severity="warning",
+            title="候选源 removed_source 连续抓取失败",
+            message="404 Not Found",
+        )
+        session.commit()
+
+    candidate_pool._retire_removed_sources()
+
+    with Session(test_engine) as session:
+        assert session.get(CandidateSourceState, "removed_source") is None
+        from sqlmodel import select
+        alert = session.exec(
+            select(Notification).where(Notification.dedupe_key == "candidate_source:removed_source")
+        ).first()
+        assert alert is not None
+        assert alert.resolved_at is not None

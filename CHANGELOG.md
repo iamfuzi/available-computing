@@ -14,9 +14,10 @@
 - `profiles/hotspot-classifier.yaml`：`model_deny_patterns` 增加 `scaledown`（标准 chat 稳报 400）与 `spark-x2.5-4b`（讯飞在 15s per-try 超时下复现 15.08s 切断→连续降级 down→6h 复活死循环）
 - 新增 `profiles/mpkb-translator.yaml`：面向 `mpkb` 个人知识库阅读器（单并发低频批处理），限定 `groq`/`siliconflow`/`zhipu`/`agnes` 4 渠道，排除 `glm-z1` 与高空正文率 `gpt-oss-20b`（近 7 天 7.2% `empty_content`），`max_attempts=3` / `max_attempts_per_provider=1` / `deadline_ms=180000`（单次上游 60s）
 
-**P2 测试与文档**
-- 修复 3 个因 FastAPI `HTTPBearer` 缺省状态码差异导致的 401/403 断言，新增 4xx 探活、状态机防护、`consecutive_errors` 清零与 profile 单测
-- `docs/05-deployment.md` §9.3 补充 mini 主机 cron 实际 `AC_BACKUP_DIR=/mnt/f/fred-claw-backup/ac`
+**P2 测试、候选源与文档**
+- 移除已 404 下架的候选源 `free_llm_api_resources`（`cheahjs/free-llm-api-resources`），`refresh_candidate_pool` 新增 `_retire_removed_sources()` 自动清理退场源状态并关闭告警
+- 修复 3 个因 FastAPI `HTTPBearer` 缺省状态码差异导致的 401/403 断言，新增 4xx 探活、状态机防护、`consecutive_errors` 清零、候选源退场与 profile 单测
+- `docs/05-deployment.md` §9.3 补充 mini 主机 cron 实际 `AC_BACKUP_DIR=/mnt/f/fred-claw-backup/ac` 及 `claw_backup.py` 滚动保留 3 份的说明
 
 ### 2026-11-04 智谱 flash 文本线"全 down"根因修复（hotspot-profile 排除慢思考模型）
 

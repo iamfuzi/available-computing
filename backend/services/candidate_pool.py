@@ -21,7 +21,8 @@ from models import CandidateProvider, CandidateSourceState
 
 SOURCES = {
     "awesome_free_llm_apis": "https://raw.githubusercontent.com/mnfst/awesome-free-llm-apis/main/README.md",
-    "free_llm_api_resources": "https://raw.githubusercontent.com/cheahjs/free-llm-api-resources/main/README.md",
+    # 2026-12-29: cheahjs/free-llm-api-resources 已被作者删除下架（GitHub API
+    # 与 raw.githubusercontent.com 均返回 404），移除以免持续告警。
 }
 MIN_REASONABLE_CANDIDATES = 3
 
@@ -373,6 +374,22 @@ def _write_reports() -> None:
     (report_dir / "latest.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _retire_removed_sources() -> None:
+    """Remove state rows and resolve alerts for sources retired from SOURCES."""
+    from services.notifications import resolve_notification
+
+    with Session(engine) as session:
+        stale_rows = session.exec(select(CandidateSourceState)).all()
+        changed = False
+        for row in stale_rows:
+            if row.source_id not in SOURCES:
+                resolve_notification(session, f"candidate_source:{row.source_id}")
+                session.delete(row)
+                changed = True
+        if changed:
+            session.commit()
+
+
 async def refresh_candidate_pool() -> dict:
     """Refresh successful sources independently; failures never erase old data."""
     successes: dict[str, int] = {}
@@ -397,6 +414,7 @@ async def refresh_candidate_pool() -> dict:
         _mark_absent_candidates(seen_provider_ids)
     if successes:
         _write_reports()
+    _retire_removed_sources()
     # Turn pending candidates and repeated source failures into persistent,
     # deduplicated administrator notifications.
     from services.notifications import reconcile_notifications
