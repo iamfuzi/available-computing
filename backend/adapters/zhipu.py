@@ -162,6 +162,8 @@ class ZhiPuAdapter(ProviderAdapter):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
         if r.status_code == 404:
             return HealthInfo(status="down", response_ms=response_ms, error_code="not_found")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")
 
     async def _health_check_image(self, model_id: str, key: str, base_url: str) -> HealthInfo:
@@ -225,4 +227,6 @@ class ZhiPuAdapter(ProviderAdapter):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
         if r.status_code == 404:
             return HealthInfo(status="down", response_ms=response_ms, error_code="not_found")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")

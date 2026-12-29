@@ -222,4 +222,6 @@ class DeclarativeAdapter(ProviderAdapter):
             return HealthInfo(status="down", response_ms=response_ms, error_code="payment_required")
         if response.status_code == 404:
             return HealthInfo(status="down", response_ms=response_ms, error_code="not_found")
+        if 400 <= response.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")

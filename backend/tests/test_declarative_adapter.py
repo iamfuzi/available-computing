@@ -188,6 +188,7 @@ async def test_health_check_accepts_reasoning_only_success():
 @pytest.mark.parametrize(
     ("status_code", "expected_status", "error_code"),
     [
+        (400, "down", "bad_request"),
         (401, "down", "auth_failed"),
         (402, "down", "payment_required"),
         (404, "down", "not_found"),

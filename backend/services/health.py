@@ -24,6 +24,7 @@ from config import (
 # HTTP status persisted on probe HealthRecords per adapter error code, so the
 # admin views show what the upstream actually returned instead of a guess.
 _PROBE_HTTP_STATUS = {
+    "bad_request": 400,
     "auth_failed": 401,
     "access_restricted": 403,
     "rate_limited": 429,
@@ -373,9 +374,18 @@ async def active_probe(
 
         m = session.get(Model, model.id)
         if m:
-            m.health_status = health.status
-            m.last_response_ms = health.response_ms
             m.last_checked_at = datetime.now(timezone.utc)
+            if health.error_code is not None and health.status == "slow":
+                # Only models already in the routable pool (healthy/slow) may
+                # degrade to slow on a transient 5xx/timeout; unknown/down
+                # models must not be promoted into slow by a failed probe, nor
+                # have fast-failure latencies overwrite their ranking metric.
+                if m.health_status in ("healthy", "slow"):
+                    m.health_status = "slow"
+                    m.last_response_ms = health.response_ms
+            else:
+                m.health_status = health.status
+                m.last_response_ms = health.response_ms
             if health.status in ("healthy", "slow") and health.error_code is None:
                 # A successful probe means the model is callable. Only restore
                 # is_free if the model was *downgraded by a billing failure*
@@ -389,6 +399,7 @@ async def active_probe(
                     m.free_type = "quota"
                     m.free_source = "probe_restored"
                 m.consecutive_billing_failures = 0
+                m.consecutive_errors = 0
                 verified_at = datetime.now(timezone.utc)
                 m.last_success_at = verified_at
                 m.last_verified_at = verified_at

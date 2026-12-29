@@ -164,6 +164,8 @@ class SiliconFlowAdapter(ProviderAdapter):
             return HealthInfo(status="slow", response_ms=response_ms, error_code="rate_limited")
         if r.status_code in (401, 403):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")
 
     async def _health_check_rerank(self, model_id: str, key: str, base_url: str) -> HealthInfo:
@@ -195,6 +197,8 @@ class SiliconFlowAdapter(ProviderAdapter):
             return HealthInfo(status="slow", response_ms=response_ms, error_code="rate_limited")
         if r.status_code in (401, 403):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")
 
     async def _health_check_chat(self, model_id: str, key: str, base_url: str) -> HealthInfo:
@@ -240,4 +244,6 @@ class SiliconFlowAdapter(ProviderAdapter):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
         if r.status_code == 404:
             return HealthInfo(status="down", response_ms=response_ms, error_code="not_found")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         return HealthInfo(status="slow", response_ms=response_ms, error_code="server_error")

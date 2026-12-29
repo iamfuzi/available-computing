@@ -50,6 +50,12 @@ model_deny_patterns:
   - glm-4-flash
   - glm-4.5-flash
   - glm-4.7-flash
+  # 2026-12-29: scaledown 工具调用专用模型在标准 chat 请求下稳定返回 HTTP 400，
+  # 此前因适配器未区分 4xx 而以 807ms 报错耗时霸占 OpenRouter/Kilo 候选首位。
+  - scaledown
+  # 2026-12-29: 讯飞 spark-x2.5-4b 在 15s per-try 超时下复现 15.08s 切断→连续
+  # 降级 down→6h 探测复活死循环，与 11-04 智谱 flash 文本线同因。
+  - spark-x2.5-4b
 
 # Fallback budget within a single request. max_attempts caps total upstream
 # tries; max_attempts_per_provider forces the fallback chain to spread across

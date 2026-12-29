@@ -187,6 +187,14 @@ class TestHealthCheck:
         assert info.error_code == "not_found"
 
     @pytest.mark.asyncio
+    async def test_400_is_down_bad_request(self, adapter):
+        resp = httpx.Response(400, json={"error": {"message": "bad request"}})
+        with patch("adapters.openrouter.httpx.AsyncClient", return_value=_mock_client_returning(resp)):
+            info = await adapter.health_check("m", "sk-test", _BASE)
+        assert info.status == "down"
+        assert info.error_code == "bad_request"
+
+    @pytest.mark.asyncio
     async def test_500_is_slow_not_down(self, adapter):
         # 5xx is typically a transient upstream issue (OpenRouter is an
         # aggregator). A single 5xx must not eject the model from the pool —

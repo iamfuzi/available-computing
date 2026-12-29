@@ -179,6 +179,8 @@ class OpenRouterAdapter(ProviderAdapter):
             return HealthInfo(status="down", response_ms=response_ms, error_code="auth_failed")
         if r.status_code == 404:
             return HealthInfo(status="down", response_ms=response_ms, error_code="not_found")
+        if 400 <= r.status_code < 500:
+            return HealthInfo(status="down", response_ms=response_ms, error_code="bad_request")
         # 5xx is almost always a transient upstream issue (OpenRouter is an
         # aggregator, so a single backing provider error shouldn't drop the
         # model out of the pool). Mark slow so it stays available at lower

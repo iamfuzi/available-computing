@@ -210,10 +210,28 @@ class TestRoutingProfiles:
         p = load_profile("hotspot-classifier")
         assert p.model_denied("google/gemini-1.5-pro") is True
         assert p.model_denied("glm-z1-flash") is True
+        assert p.model_denied("scaledown/toolcall:free") is True
+        assert p.model_denied("spark-x2.5-4b") is True
         # kilo 系已放开作为兜底，不再被拒
         assert p.model_denied("kilo-auto/free") is False
         assert p.model_denied("some-reasoning-model") is False
         assert p.model_denied("meta-llama/llama-3.3-70b") is False
+
+    def test_mpkb_translator_profile_loads(self):
+        from services.router import load_profile, list_profiles
+
+        assert "mpkb-translator" in list_profiles()
+        p = load_profile("mpkb-translator")
+        assert p is not None
+        assert p.free_only is True
+        assert p.provider_whitelist == ("groq", "siliconflow", "zhipu", "agnes")
+        assert p.model_denied("glm-z1-flash") is True
+        assert p.model_denied("openai/gpt-oss-20b") is True
+        assert p.model_denied("openai/gpt-oss-120b") is False
+        assert p.model_denied("qwen/qwen3.8-27b") is False
+        assert p.max_attempts == 3
+        assert p.max_attempts_per_provider == 1
+        assert p.deadline_ms == 180000
 
     def test_profile_merges_into_effective_policy(self):
         """effective_routing_policy unions the profile's denylists."""

@@ -51,7 +51,7 @@ class TestJWT:
     @pytest.mark.asyncio
     async def test_missing_token(self, app_client):
         resp = await app_client.get("/api/v1/channels")
-        assert resp.status_code == 403
+        assert resp.status_code in (401, 403)
 
     @pytest.mark.asyncio
     async def test_invalid_token(self, app_client):

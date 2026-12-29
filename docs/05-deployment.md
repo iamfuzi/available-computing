@@ -323,7 +323,7 @@ mini 主机公网出口在境外边缘节点（实测 Groq 返回 403、Kilo TLS
 
 ### 9.3 备份
 
-- `scripts/backup.sh`：SQLite 在线备份（python3 标准库实现，无需 sqlite3 CLI），输出 `~/ac-backups/`，保留 14 份，已由主机 cron 每天 03:30 执行。
+- `scripts/backup.sh`：SQLite 在线备份（python3 标准库实现，无需 sqlite3 CLI），默认输出 `~/ac-backups/`（mini 主机实际 cron 通过 `AC_BACKUP_DIR=/mnt/f/fred-claw-backup/ac` 指定目录），保留 14 份，已由主机 cron 每天 03:30 执行。
 - 主机周四的 openclaw tar 备份已排除 `backend/data`（直接打包 WAL 模式运行库是不安全的）。
 
 ### 9.4 运维速查

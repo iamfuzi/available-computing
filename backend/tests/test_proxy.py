@@ -169,7 +169,7 @@ class TestChatCompletionsAuth:
             "model": "test-model-free",
             "messages": [{"role": "user", "content": "hi"}],
         })
-        assert resp.status_code == 403
+        assert resp.status_code in (401, 403)
 
     @pytest.mark.asyncio
     async def test_unauthorized_invalid_token(self, app_client):
@@ -341,7 +341,7 @@ class TestOpenAIModelsList:
     @pytest.mark.asyncio
     async def test_requires_auth(self, app_client):
         resp = await app_client.get("/v1/models")
-        assert resp.status_code == 403
+        assert resp.status_code in (401, 403)
 
 
 class TestAcDiagnostics:

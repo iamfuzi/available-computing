@@ -161,6 +161,35 @@ class TestActiveProbe:
         assert sample_model.last_response_ms == 300
 
     @pytest.mark.asyncio
+    async def test_failed_probe_does_not_promote_unknown_or_down_to_slow(self, db_session, sample_model, sample_channel):
+        from services.health import active_probe
+        for initial in ("unknown", "down"):
+            sample_model.health_status = initial
+            sample_model.last_response_ms = 2500
+            db_session.add(sample_model)
+            db_session.commit()
+            with patch("adapters.openrouter.OpenRouterAdapter.health_check",
+                       new=AsyncMock(return_value=HealthInfo(status="slow", response_ms=800, error_code="server_error"))):
+                await active_probe(sample_model, "sk-test", force=True)
+            db_session.refresh(sample_model)
+            assert sample_model.health_status == initial
+            assert sample_model.last_response_ms == 2500
+
+    @pytest.mark.asyncio
+    async def test_successful_probe_resets_consecutive_errors(self, db_session, sample_model, sample_channel):
+        from services.health import active_probe
+        sample_model.consecutive_errors = 10
+        sample_model.health_status = "slow"
+        db_session.add(sample_model)
+        db_session.commit()
+        with patch("adapters.openrouter.OpenRouterAdapter.health_check",
+                   new=AsyncMock(return_value=HealthInfo(status="healthy", response_ms=120))):
+            await active_probe(sample_model, "sk-test", force=True)
+        db_session.refresh(sample_model)
+        assert sample_model.health_status == "healthy"
+        assert sample_model.consecutive_errors == 0
+
+    @pytest.mark.asyncio
     async def test_transient_network_error_stays_slow(self, db_session, sample_model, sample_channel):
         # network_error is slow now; the old active_probe hack that special-
         # cased it has been removed, so it must be written through normally.

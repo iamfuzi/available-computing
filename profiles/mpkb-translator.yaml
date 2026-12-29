@@ -1,0 +1,27 @@
+# Routing profile for mpkb (enrichment + pooled English full-text translation)
+#
+# Caller runs single-concurrency serial background batches on the mini host.
+# Restricted to the 4 stable free text providers verified over 7d traffic,
+# avoiding OpenRouter / Kilo Gateway zombie models.
+free_only: true
+
+provider_whitelist:
+  - groq
+  - siliconflow
+  - zhipu
+  - agnes
+
+# Exclude inline-thinking models (glm-z1) and high empty-content reasoning models:
+# - gpt-oss-20b: 35/485 (7.2%) empty_content in 7d production traffic; with
+#   max_attempts_per_provider=1, hitting it wastes the sole Groq attempt while
+#   qwen/qwen3.8-27b (0% empty) and openai/gpt-oss-120b (0.2% empty) are clean.
+model_deny_patterns:
+  - glm-z1
+  - gpt-oss-20b
+
+max_attempts: 3
+max_attempts_per_provider: 1
+
+# 180s total / 3 attempts = 60s per-try timeout: enough for ~1600-char Markdown
+# chunk translation and ZhiPu flash models (15-30s) without premature cutoff.
+deadline_ms: 180000
